@@ -1,0 +1,74 @@
+from pathlib import Path
+
+import arxiv
+import chromadb
+import pymupdf
+from mcp.server.mcpserver import MCPServer
+
+DATA = Path(__file__).parent / "data"
+PDFS = DATA / "pdfs"
+PDFS.mkdir(parents=True, exist_ok=True)
+
+mcp = MCPServer("paper-assistant")
+client = arxiv.Client()
+db = chromadb.PersistentClient(path=str(DATA / "chroma"))
+papers = db.get_or_create_collection("papers")
+
+
+@mcp.tool()
+def search_arxiv(query: str, max_results: int = 5) -> list[dict]:
+    """Search arXiv and return the newest papers matching the query."""
+    search = arxiv.Search(
+        query=query,
+        max_results=max_results,
+        sort_by=arxiv.SortCriterion.SubmittedDate,
+    )
+    return [
+        {
+            "id": r.get_short_id(),
+            "title": r.title,
+            "authors": [a.name for a in r.authors][:5],
+            "published": r.published.date().isoformat(),
+            "abstract": r.summary[:800],
+        }
+        for r in client.results(search)
+    ]
+
+
+def chunk(text: str, size: int = 1200, overlap: int = 200) -> list[str]:
+    """Split text into overlapping character windows."""
+    step = size - overlap
+    pieces = (text[i : i + size] for i in range(0, len(text), step))
+    return [p for p in pieces if p.strip()]
+
+
+@mcp.tool()
+def ingest_paper(arxiv_id: str) -> str:
+    """Download an arXiv paper, split it into chunks and store it for Q&A."""
+    paper = next(client.results(arxiv.Search(id_list=[arxiv_id])))
+    pdf_path = paper.download_pdf(dirpath=str(PDFS), filename=f"{arxiv_id}.pdf")
+    with pymupdf.open(pdf_path) as doc:
+        text = "\n".join(page.get_text() for page in doc)
+    chunks = chunk(text)
+    papers.upsert(
+        ids=[f"{arxiv_id}-{i}" for i in range(len(chunks))],
+        documents=chunks,
+        metadatas=[
+            {"arxiv_id": arxiv_id, "title": paper.title, "chunk": i}
+            for i in range(len(chunks))
+        ],
+    )
+    return f"Ingested '{paper.title}' as {len(chunks)} chunks."
+
+
+@mcp.tool()
+def list_library() -> list[dict]:
+    """List the papers already ingested into the local library."""
+    titles = {}
+    for m in papers.get(include=["metadatas"])["metadatas"]:
+        titles.setdefault(m["arxiv_id"], m["title"])
+    return [{"id": k, "title": v} for k, v in titles.items()]
+
+
+if __name__ == "__main__":
+    mcp.run()
