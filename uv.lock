@@ -1677,6 +1677,7 @@ dependencies = [
     { name = "chromadb" },
     { name = "mcp", extra = ["cli"] },
     { name = "pymupdf" },
+    { name = "requests" },
 ]
 
 [package.metadata]
@@ -1685,6 +1686,7 @@ requires-dist = [
     { name = "chromadb", specifier = ">=1.5.9" },
     { name = "mcp", extras = ["cli"], specifier = ">=2.3.0" },
     { name = "pymupdf", specifier = ">=2.2" },
+    { name = "requests", specifier = ">=2.34.2" },
 ]
 
 [[package]]

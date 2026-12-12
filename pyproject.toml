@@ -7,4 +7,5 @@ dependencies = [
     "chromadb>=1.5.9",
     "mcp[cli]>=2.3.0",
     "pymupdf>=2.2",
+    "requests>=2.34.2",
 ]

@@ -3,6 +3,7 @@ from pathlib import Path
 import arxiv
 import chromadb
 import pymupdf
+import requests
 from mcp.server.mcpserver import MCPServer
 
 DATA = Path(__file__).parent / "data"
@@ -46,7 +47,10 @@ def chunk(text: str, size: int = 1200, overlap: int = 200) -> list[str]:
 def ingest_paper(arxiv_id: str) -> str:
     """Download an arXiv paper, split it into chunks and store it for Q&A."""
     paper = next(client.results(arxiv.Search(id_list=[arxiv_id])))
-    pdf_path = paper.download_pdf(dirpath=str(PDFS), filename=f"{arxiv_id}.pdf")
+    pdf_path = PDFS / f"{arxiv_id}.pdf"
+    response = requests.get(paper.pdf_url, timeout=30)
+    response.raise_for_status()
+    pdf_path.write_bytes(response.content)
     with pymupdf.open(pdf_path) as doc:
         text = "\n".join(page.get_text() for page in doc)
     chunks = chunk(text)
