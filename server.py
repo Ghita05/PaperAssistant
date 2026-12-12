@@ -15,14 +15,15 @@ db = chromadb.PersistentClient(path=str(DATA / "chroma"))
 papers = db.get_or_create_collection("papers")
 
 
+def _search(q: str, max_results: int) -> list:
+    search = arxiv.Search(query=q, max_results=max_results,
+                          sort_by=arxiv.SortCriterion.Relevance)
+    return list(client.results(search))
+
 @mcp.tool()
 def search_arxiv(query: str, max_results: int = 5) -> list[dict]:
-    """Search arXiv and return the newest papers matching the query."""
-    search = arxiv.Search(
-        query=query,
-        max_results=max_results,
-        sort_by=arxiv.SortCriterion.SubmittedDate,
-    )
+    """Search arXiv for papers matching the query, most relevant first."""
+    results = _search(f'all:"{query}"', max_results) or _search(query, max_results)
     return [
         {
             "id": r.get_short_id(),
@@ -31,9 +32,8 @@ def search_arxiv(query: str, max_results: int = 5) -> list[dict]:
             "published": r.published.date().isoformat(),
             "abstract": r.summary[:800],
         }
-        for r in client.results(search)
+        for r in results
     ]
-
 
 def chunk(text: str, size: int = 1200, overlap: int = 200) -> list[str]:
     """Split text into overlapping character windows."""
