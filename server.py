@@ -74,5 +74,27 @@ def list_library() -> list[dict]:
     return [{"id": k, "title": v} for k, v in titles.items()]
 
 
+@mcp.tool()
+def ask_papers(question: str, paper_ids: list[str] | None = None, top_k: int = 6) -> list[dict]:
+    """Find the passages in the library most relevant to a question.
+
+    Returns text chunks with their paper title and chunk number so the answer
+    can cite its sources. Optionally limit the search to specific arXiv IDs.
+    """
+    where = {"arxiv_id": {"$in": paper_ids}} if paper_ids else None
+    results = papers.query(query_texts=[question], n_results=top_k, where=where)
+    return [
+        {
+            "paper": meta["title"],
+            "arxiv_id": meta["arxiv_id"],
+            "chunk": meta["chunk"],
+            "relevance": round(1 - dist, 3),
+            "text": doc,
+        }
+        for doc, meta, dist in zip(
+            results["documents"][0], results["metadatas"][0], results["distances"][0]
+        )
+    ]
+
 if __name__ == "__main__":
     mcp.run()
