@@ -4,6 +4,7 @@ import arxiv
 import chromadb
 import pymupdf
 import requests
+import re
 from mcp.server.mcpserver import MCPServer
 
 DATA = Path(__file__).parent / "data"
@@ -36,6 +37,14 @@ def search_arxiv(query: str, max_results: int = 5) -> list[dict]:
         for r in results
     ]
 
+def strip_references(text: str) -> str:
+    """Cut the reference list, which matches almost any query and adds noise."""
+    matches = list(re.finditer(r"\n\s*(References|REFERENCES|Bibliography)\s*\n", text))
+    # use the last match in the second half, so a "References" mention early on doesn't cut the paper
+    late = [m for m in matches if m.start() > len(text) * 0.5]
+    return text[: late[-1].start()] if late else text
+
+
 def chunk(text: str, size: int = 1200, overlap: int = 200) -> list[str]:
     """Split text into overlapping character windows."""
     step = size - overlap
@@ -53,7 +62,7 @@ def ingest_paper(arxiv_id: str) -> str:
     pdf_path.write_bytes(response.content)
     with pymupdf.open(pdf_path) as doc:
         text = "\n".join(page.get_text() for page in doc)
-    chunks = chunk(text)
+    chunks = chunk(strip_references(text))
     papers.upsert(
         ids=[f"{arxiv_id}-{i}" for i in range(len(chunks))],
         documents=chunks,
@@ -95,6 +104,41 @@ def ask_papers(question: str, paper_ids: list[str] | None = None, top_k: int = 6
             results["documents"][0], results["metadatas"][0], results["distances"][0]
         )
     ]
+
+ASPECTS = {
+    "method": "proposed method, approach, architecture",
+    "data": "dataset, benchmark, experimental setup",
+    "results": "results, performance, findings, comparison with baselines",
+    "limitations": "limitations, future work",
+}
+
+
+@mcp.tool()
+def compare_papers(paper_ids: list[str], per_aspect: int = 2) -> list[dict]:
+    """Get a structured view of 2-4 ingested papers for side-by-side comparison.
+
+    For each paper returns its title, abstract, and the most relevant passages
+    about its method, data, results and limitations, each with a chunk number.
+    """
+    meta = {r.get_short_id(): r for r in client.results(arxiv.Search(id_list=paper_ids))}
+    out = []
+    for pid in paper_ids:
+        paper = meta.get(pid)
+        entry = {
+            "arxiv_id": pid,
+            "title": paper.title if paper else None,
+            "abstract": paper.summary if paper else None,
+        }
+        for aspect, query in ASPECTS.items():
+            res = papers.query(
+                query_texts=[query], n_results=per_aspect, where={"arxiv_id": pid}
+            )
+            entry[aspect] = [
+                {"chunk": m["chunk"], "text": d}
+                for d, m in zip(res["documents"][0], res["metadatas"][0])
+            ]
+        out.append(entry)
+    return out
 
 if __name__ == "__main__":
     mcp.run()
